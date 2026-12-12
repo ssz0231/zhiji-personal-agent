@@ -1,0 +1,37 @@
+// Top-level build file where you can add configuration options common to all sub-projects/modules.
+
+buildscript {
+  repositories {
+    google()
+    mavenCentral()
+  }
+  dependencies {
+    classpath('com.android.tools.build:gradle')
+    classpath('com.facebook.react:react-native-gradle-plugin')
+    def kotlinVersion = findProperty('android.kotlinVersion')
+    classpath(kotlinVersion ? "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinVersion" : 'org.jetbrains.kotlin:kotlin-gradle-plugin')
+  }
+}
+
+allprojects {
+  repositories {
+    google()
+    mavenCentral()
+    maven { url 'https://www.jitpack.io' }
+  }
+}
+
+subprojects { module ->
+  if (module.name in ["app", "react-native-reanimated", "react-native-worklets"]) {
+    def androidPlugin = module.name == "app" ? "com.android.application" : "com.android.library"
+    module.pluginManager.withPlugin(androidPlugin) {
+      def android = module.extensions.getByName("android")
+      android.externalNativeBuild.cmake.buildStagingDirectory = new File(rootProject.projectDir, "../../../.android-cxx/${module.name}").canonicalFile
+      android.defaultConfig.externalNativeBuild.cmake.arguments.add("-DCMAKE_OBJECT_PATH_MAX=180")
+      android.defaultConfig.externalNativeBuild.cmake.arguments.add("-DCMAKE_MAKE_PROGRAM=${new File(rootProject.projectDir, '../../../.build-tools/ninja/ninja.exe').canonicalPath.replace('\\', '/')}".toString())
+    }
+  }
+}
+
+apply plugin: "expo-root-project"
+apply plugin: "com.facebook.react.rootproject"

@@ -1,0 +1,37 @@
+schema: spec-driven
+
+context: |
+  Language: zh-CN
+  All artifacts must be written in zh-CN.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+  Product: 面向成年用户的个人 AI 沟通与成长教练，优先交付网页版和 Android，iOS 后置。
+  Current phase: 用户批准个人真实 AI 内测，DeepSeek 先实测、百炼北京适配、Android USB 真机调试；正式商店与公开多人服务不在本轮范围。
+  GitHub delivery: 用户要求实现后新建 zhiji-personal-agent 私有仓库，仅源码/测试/规范，无密钥或聊天资料；登录与适用交付门禁完成后再推送。
+  Local build: 用户已批准项目独立 Android SDK 安装并明确接受官方 SDK 许可，允许本机编译内测包，不上传代码或自动发布。
+  Core: 可选聊天片段导入、用户可编辑的个人画像、真实且尊重边界的回复建议、逐步减少 AI 依赖的训练。
+  Personalization must distinguish user-authored messages from others and AI-generated suggestions.
+  Family background is optional; never infer sensitive traits or rank people by gender, family, or wealth.
+  Never auto-send messages, scrape chat apps, claim to read minds, or promise relationship outcomes.
+  Launch storefront, data residency, model provider, and budget require confirmation before infrastructure implementation.
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always state what is out of scope
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing

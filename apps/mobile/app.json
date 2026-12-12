@@ -1,0 +1,30 @@
+{
+  "expo": {
+    "name": "知己 · 个人沟通教练",
+    "slug": "zhiji-personal-coach",
+    "version": "0.2.0",
+    "plugins": ["./plugins/withLocalBackend.cjs"],
+    "icon": "./assets/icon.png",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "android": {
+      "package": "com.personalagent.zhiji.preview",
+      "versionCode": 2,
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.VIBRATE"
+      ]
+    },
+    "ios": {
+      "supportsTablet": true
+    },
+    "web": {
+      "name": "知己 · 个人沟通教练",
+      "shortName": "知己",
+      "description": "个人 AI 沟通教练；通过受保护的电脑后端连接 DeepSeek 或百炼，个人内测，非公开服务。"
+    }
+  }
+}
