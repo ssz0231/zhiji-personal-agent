@@ -1,0 +1,68 @@
+--- a/cn_scraper_mcp/engines/douban.py (cn-scraper-mcp 0.5.0)
++++ b/cn_scraper_mcp/engines/douban.py
+@@ -92,27 +92,53 @@
+                     break
+             return {"keyword": keyword, "count": len(items), "items": items}
+ 
+-        raw_items = data.get("items") or data.get("subjects") or data.get("data") or []
++        # Current mobile search payload nests results under
++        # subjects.items[].target and contents.items[].target; older flat
++        # shapes (items/subjects/data as lists) are kept as a fallback.
++        def _section_items(section: object) -> list:
++            if isinstance(section, dict):
++                nested = section.get("items")
++                return nested if isinstance(nested, list) else []
++            return section if isinstance(section, list) else []
++
++        raw_items = (
++            _section_items(data.get("subjects"))
++            + _section_items(data.get("contents"))
++            + _section_items(data.get("items"))
++            + _section_items(data.get("data"))
++        )
+         items = []
+-        for item in raw_items[:limit]:
++        for item in raw_items:
+             if not isinstance(item, dict):
+                 continue
+-            subject_id = str(item.get("id") or item.get("subject_id") or "")
+-            if not subject_id:
++            target = item.get("target") if isinstance(item.get("target"), dict) else item
++            subject_id = str(target.get("id") or target.get("subject_id") or "")
++            title = self._text(target.get("title") or target.get("name"))
++            if not title:
++                continue
++            uri = str(target.get("uri") or "")
++            url = target.get("url") or ""
++            if not url and subject_id:
++                url = f"https://www.douban.com/subject/{subject_id}/"
++            if not url and uri.startswith("douban://"):
++                url = "https://" + uri.removeprefix("douban://")
++            if not url:
+                 continue
++            rating = target.get("rating") or {}
+             items.append(
+                 {
+                     "id": subject_id,
+-                    "title": self._text(item.get("title") or item.get("name")),
+-                    "type": item.get("type", ""),
+-                    "year": str(item.get("year") or ""),
+-                    "rating": (item.get("rating") or {}).get("value", item.get("rating", 0)),
+-                    "url": item.get("url") or f"https://douban.com/subject/{subject_id}/",
+-                    "cover": item.get("pic", {}).get("normal", "")
+-                    if isinstance(item.get("pic"), dict)
+-                    else item.get("cover", ""),
++                    "title": title,
++                    "type": target.get("subtype") or target.get("type", ""),
++                    "year": str(target.get("year") or ""),
++                    "rating": rating.get("value", 0) if isinstance(rating, dict) else rating,
++                    "url": url,
++                    "cover": target.get("cover_url") or target.get("cover", ""),
++                    "summary": self._text(target.get("abstract") or target.get("card_subtitle"), 200),
+                 }
+             )
++            if len(items) >= limit:
++                break
+         return {"keyword": keyword, "count": len(items), "items": items}
+ 
+     def subject(self, subject_id: str) -> dict:

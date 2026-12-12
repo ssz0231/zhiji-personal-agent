@@ -25,3 +25,5 @@ __pycache__/
 *local-data*.json
 *.apk
 *.aab
+
+services/api/.cache/

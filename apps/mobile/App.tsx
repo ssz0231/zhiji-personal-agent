@@ -3,22 +3,24 @@ import { AppState, Platform, Pressable, ScrollView, Text, View, useWindowDimensi
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
-import { BookOpen, ChevronRight, Fingerprint, Flower2, Leaf, MessageCircle, Pause, Play, UserRound, X, type LucideIcon } from 'lucide-react-native';
+import { BookOpen, ChevronRight, Fingerprint, Flower2, Globe, Leaf, MessageCircle, Pause, Play, UserRound, X, type LucideIcon } from 'lucide-react-native';
 import { ChatCoach } from './src/ChatCoach';
 import { ProfileScreen } from './src/ProfileScreen';
 import { PracticeScreen } from './src/PracticeScreen';
 import { PrivacyScreen } from './src/PrivacyScreen';
+import { SourcesScreen } from './src/SourcesScreen';
 import { emptyData, type Goal, type LocalData } from './src/coach';
 import { loadData, saveData } from './src/storage';
 import { c, s } from './src/ui';
 import { loadAiSettings, persistAiSettings } from './src/ai';
 import { defaultAiSettings, sampleFingerprint, type AiModel, type AiSettings } from './src/ai-core';
 
-type Tab = 'coach' | 'profile' | 'practice' | 'privacy';
+type Tab = 'coach' | 'profile' | 'practice' | 'sources' | 'privacy';
 const NAV: { id: Tab; label: string; en: string; icon: LucideIcon }[] = [
   { id: 'coach', label: '聊天教练', en: 'Communication coach', icon: MessageCircle },
   { id: 'profile', label: '我的分身', en: 'My personal voice', icon: Fingerprint },
   { id: 'practice', label: '成长练习', en: 'Practice & grow', icon: BookOpen },
+  { id: 'sources', label: '全网数据源', en: 'Whole-web sources', icon: Globe },
   { id: 'privacy', label: '我的', en: 'Privacy & preferences', icon: UserRound },
 ];
 
@@ -89,7 +91,7 @@ function Shell() {
     <View style={{ flex: 1, minWidth: 0 }}>
       <View style={{ height: mobile ? 69 + insets.top : 80 + insets.top, paddingTop: insets.top, paddingHorizontal: mobile ? 20 : 34, borderBottomWidth: 1, borderColor: '#262336', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#10111C' }}>
         {mobile ? <Logo small /> : <View style={s.row}><Text style={s.small}>我的知己</Text><ChevronRight size={12} color="#7B718F" /><Text style={{ color: c.ink, fontSize: 13 }}>{NAV.find(item => item.id === tab)?.label}</Text></View>}
-        <View style={s.row}><Pressable accessibilityRole="button" accessibilityLabel={motion ? '暂停光效' : '开启光效'} onPress={() => setMotion(!motion)} style={[s.row, { paddingHorizontal: 9, paddingVertical: 9, borderRadius: 10, backgroundColor: '#1C1929' }]}>{motion ? <Pause size={12} color="#A79AC2" /> : <Play size={12} color="#A79AC2" />}<Text style={{ color: '#A79AC2', fontSize: 10 }}>{motion ? '暂停光效' : '开启光效'}</Text></Pressable><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: '#39334A', borderRadius: 20, paddingHorizontal: 11, paddingVertical: 6 }}><View style={{ width: 5, height: 5, backgroundColor: '#77BAAD', borderRadius: 3 }} /><Text style={{ color: '#8FADA8', fontSize: 10 }}>{mobile ? 'AI 内测' : 'AI 内测 · v0.2'}</Text></View></View>
+        <View style={s.row}><Pressable accessibilityRole="button" accessibilityLabel={motion ? '暂停光效' : '开启光效'} onPress={() => setMotion(!motion)} style={[s.row, { paddingHorizontal: 9, paddingVertical: 9, borderRadius: 10, backgroundColor: '#1C1929' }]}>{motion ? <Pause size={12} color="#A79AC2" /> : <Play size={12} color="#A79AC2" />}<Text style={{ color: '#A79AC2', fontSize: 10 }}>{motion ? '暂停光效' : '开启光效'}</Text></Pressable><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: '#39334A', borderRadius: 20, paddingHorizontal: 11, paddingVertical: 6 }}><View style={{ width: 5, height: 5, backgroundColor: '#77BAAD', borderRadius: 3 }} /><Text style={{ color: '#8FADA8', fontSize: 10 }}>{mobile ? 'AI 内测' : 'AI 内测 · v0.4'}</Text></View></View>
       </View>
       <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: mobile ? 16 : compact ? 25 : 36, paddingTop: mobile ? 22 : 30, paddingBottom: 32, alignItems: 'center' }} keyboardShouldPersistTaps="handled">
         <View style={{ width: '100%', maxWidth: 1120, gap: 20 }}>
@@ -98,8 +100,9 @@ function Shell() {
           {!ready ? <Text style={s.muted}>正在读取本机体验…</Text> : <>
             <View style={{ display: tab === 'coach' ? 'flex' : 'none' }}><ChatCoach key={`coach-${session}`} data={data} update={update} compact={compact} active={tab === 'coach' && motion && foreground} visible={tab === 'coach' && foreground} aiSettings={aiSettings} models={models} onAiSettings={changeAiSettings} onConnect={() => setTab('privacy')} onProfile={() => setTab('profile')} onPractice={practice} notify={notify} /></View>
             {tab === 'profile' && <ProfileScreen key={`profile-${session}`} data={data} update={update} compact={compact} aiSettings={aiSettings} models={models} notify={notify} />}
-            {tab === 'practice' && <PracticeScreen key={`practice-${practiceKey}-${session}`} data={data} update={update} compact={compact} initialGoal={practiceGoal} notify={notify} />}
-            {tab === 'privacy' && <PrivacyScreen key={`privacy-${session}`} data={data} onClear={clearAll} compact={compact} aiSettings={aiSettings} models={models} onAiSettings={changeAiSettings} onModels={setModels} onClearAi={clearAi} notify={notify} />}
+            {tab === 'practice' && <PracticeScreen key={`practice-${practiceKey}-${session}`} data={data} update={update} compact={compact} initialGoal={practiceGoal} notify={notify} aiSettings={aiSettings} models={models} onConnect={() => setTab('privacy')} />}
+            {tab === 'sources' && <SourcesScreen key={`sources-${session}`} aiSettings={aiSettings} compact={compact} onConnect={() => setTab('privacy')} onCoach={() => setTab('coach')} notify={notify} />}
+            {tab === 'privacy' && <PrivacyScreen key={`privacy-${session}`} data={data} update={update} onClear={clearAll} compact={compact} aiSettings={aiSettings} models={models} onAiSettings={changeAiSettings} onModels={setModels} onClearAi={clearAi} notify={notify} />}
           </>}
           <View style={{ paddingTop: 10, paddingBottom: 5, alignItems: 'center', gap: 6 }}><Text style={{ color: '#8B809E', fontSize: 11 }}>少一点套路，多一点你。</Text><Text style={{ color: '#6D657C', fontSize: 9 }}>真实 AI 需连接电脑后端并授权 · 个人内测 · 不自动发送消息</Text></View>
         </View>

@@ -1,5 +1,9 @@
+import logging
+
 import uvicorn
 from pydantic import ValidationError
+
+logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(message)s')
 
 from app import create_app
 from config import Settings

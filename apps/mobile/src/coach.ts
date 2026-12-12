@@ -1,3 +1,6 @@
+import { SCENE_LIBRARY, type SceneDef } from './scenes.ts';
+
+export { SCENE_LIBRARY, type SceneDef };
 export type Goal = 'connect' | 'decline' | 'clarify' | 'pause';
 export type Tone = 'natural' | 'gentle' | 'direct';
 export type Disclosure = 'understand' | 'mention' | 'exclude';
@@ -34,13 +37,29 @@ export interface PracticeRecord {
   mode: PracticeMode;
   independent: boolean;
   createdAt: string;
+  sceneId?: string;
 }
+
+export interface RelationshipProfile {
+  id: string;
+  name: string;
+  relationType: string;
+  preferences: string;
+  sensitivities: string;
+  recentState: string;
+  updatedAt: string;
+}
+
+export const RELATION_TYPES = ['伴侣', '家人', '朋友', '同事', '领导', '客户', '其他'] as const;
+export const MAX_RELATIONSHIPS = 12;
 
 export interface LocalData {
   version: 1;
   profile: Profile;
   practices: PracticeRecord[];
   feedback: { like: number; unlike: number };
+  relationships: RelationshipProfile[];
+  activeRelationshipId: string;
 }
 
 export interface Message {
@@ -89,12 +108,24 @@ export const DEMOS = [
   { scene: '朋友', goal: 'pause' as Goal, label: '想给自己一点空间', text: '对方：你怎么一直没回消息？\n我：刚看到。\n对方：现在有空聊一下吗？' },
 ];
 
+export function sceneById(id: string): SceneDef | undefined {
+  return SCENE_LIBRARY.find(scene => scene.id === id);
+}
+
+export function defaultSceneForGoal(goal: Goal): SceneDef {
+  return SCENE_LIBRARY.find(scene => scene.goal === goal) ?? SCENE_LIBRARY[0];
+}
+
 export const PRACTICES: Record<Goal, { title: string; scene: string; example: string; prompt: string; tip: string }> = {
-  connect: { title: '靠近，但不急着承诺', scene: '对方说：“和你聊天挺开心的，下次还想再见你。”你也想继续了解，但希望慢慢来。', example: '我也挺开心的，愿意继续了解你。我们慢慢来，好吗？', prompt: '表达真实兴趣，同时说明自己的节奏。', tip: '先说自己的感受，再表达节奏；不用替未来做保证。' },
-  decline: { title: '温柔地说“不”', scene: '朋友邀请你周末参加聚会，但你这次不想参加。你想清楚拒绝，也不想编造理由。', example: '谢谢你想着我，这次我就不参加啦。祝你们玩得开心！', prompt: '谢谢对方的邀请，然后清楚说出自己的决定。', tip: '感谢 + 明确决定，就已经足够；不需要过度解释。' },
-  clarify: { title: '先理解，再解释', scene: '同事认为你没有按约定交完整方案，但你的理解是先交初稿。你希望先对齐预期。', example: '我理解的是先交初稿。你期待的是完整版本吗？我们先对齐一下。', prompt: '陈述自己的理解，再问一个具体的问题。', tip: '把“你理解错了”换成“我的理解是”，更容易展开沟通。' },
-  pause: { title: '给自己留一点空间', scene: '你和朋友聊得有点激动，现在不想继续争论，希望晚一点再讨论。', example: '我想先停一下，整理好自己的想法，我们再继续聊。', prompt: '说明现在需要暂停，不把暂停当成惩罚。', tip: '表达自己的需要，不用冷处理让对方猜。' },
+  connect: defaultSceneForGoal('connect').practice,
+  decline: defaultSceneForGoal('decline').practice,
+  clarify: defaultSceneForGoal('clarify').practice,
+  pause: defaultSceneForGoal('pause').practice,
 };
+
+export function practiceForScene(sceneId: string): SceneDef['practice'] {
+  return (sceneById(sceneId) ?? SCENE_LIBRARY[0]).practice;
+}
 
 export function emptyData(): LocalData {
   return {
@@ -102,7 +133,52 @@ export function emptyData(): LocalData {
     profile: { name: '', tone: 'natural', short: true, boundary: '', background: '', disclosure: 'understand', samples: [] },
     practices: [],
     feedback: { like: 0, unlike: 0 },
+    relationships: [],
+    activeRelationshipId: '',
   };
+}
+
+export function validateRelationship(input: RelationshipProfile): string | null {
+  if (!input.name.trim()) return '给这位联系人一个称呼（昵称即可）。';
+  if (input.name.length > 24) return '称呼最多 24 字。';
+  if (input.relationType.length > 24) return '关系类型最多 24 字。';
+  if (input.preferences.length > 240 || input.sensitivities.length > 240 || input.recentState.length > 240) return '偏好、雷区与近期状态每项最多 240 字。';
+  return null;
+}
+
+export function upsertRelationship(data: LocalData, input: RelationshipProfile): LocalData {
+  const cleaned: RelationshipProfile = {
+    id: input.id,
+    name: input.name.trim().slice(0, 24),
+    relationType: input.relationType.trim().slice(0, 24),
+    preferences: redact(input.preferences.trim()).slice(0, 240),
+    sensitivities: redact(input.sensitivities.trim()).slice(0, 240),
+    recentState: redact(input.recentState.trim()).slice(0, 240),
+    updatedAt: input.updatedAt,
+  };
+  const existing = data.relationships.find(item => item.id === cleaned.id);
+  const relationships = existing
+    ? data.relationships.map(item => (item.id === cleaned.id ? cleaned : item))
+    : [...data.relationships, cleaned].slice(-MAX_RELATIONSHIPS);
+  return { ...data, relationships, activeRelationshipId: data.activeRelationshipId || cleaned.id };
+}
+
+export function deleteRelationship(data: LocalData, id: string): LocalData {
+  const relationships = data.relationships.filter(item => item.id !== id);
+  return { ...data, relationships, activeRelationshipId: data.activeRelationshipId === id ? '' : data.activeRelationshipId };
+}
+
+export function deleteRelationships(data: LocalData): LocalData {
+  return { ...data, relationships: [], activeRelationshipId: '' };
+}
+
+export function activeRelationship(data: LocalData): RelationshipProfile | undefined {
+  return data.relationships.find(item => item.id === data.activeRelationshipId);
+}
+
+export function relationshipSummary(relationship: RelationshipProfile): string {
+  const parts = [relationship.relationType && `关系：${relationship.relationType}`, relationship.preferences && `偏好：${relationship.preferences}`, relationship.sensitivities && `在意点：${relationship.sensitivities}`, relationship.recentState && `近期状态：${relationship.recentState}`].filter(Boolean);
+  return parts.join('；') || '尚未填写偏好要点';
 }
 
 export function redact(text: string): string {
@@ -145,35 +221,14 @@ export function importSamples(messages: Message[], existing: Sample[], now: stri
   return { samples, added, duplicate };
 }
 
-const TEXTS: Record<Goal, Record<Tone, { short: string; full: string }>> = {
-  connect: {
-    natural: { short: '我也想继续了解你，我们慢慢来。', full: '我也愿意继续了解你，不过想按自己的节奏慢慢来，希望我们都自在一点。' },
-    gentle: { short: '和你相处很开心，也想慢慢了解彼此。', full: '我愿意继续了解你，也希望我们都不用着急，按照舒服的节奏慢慢相处。' },
-    direct: { short: '我愿意继续了解，但暂时不想做承诺。', full: '我愿意继续了解你，但现在还不想对关系做承诺，希望你能理解我的节奏。' },
-  },
-  decline: {
-    natural: { short: '谢谢你邀请我，这次我就不参加啦。', full: '谢谢你想着我，不过这次我就不参加啦。希望你玩得开心，也谢谢你的理解。' },
-    gentle: { short: '谢谢你的心意，不过这次我想婉拒。', full: '谢谢你的心意，我认真想了想，这次还是不参加了。希望你能理解，也祝你玩得开心。' },
-    direct: { short: '谢谢邀请，这次我不参加。', full: '谢谢你的邀请，不过这次我决定不参加。想先把我的决定说清楚，谢谢理解。' },
-  },
-  clarify: {
-    natural: { short: '我想先确认一下，你具体指的是哪部分？', full: '我想先确认一下，我们是不是对这件事有不同理解？你具体指哪部分，我们一起说清楚。' },
-    gentle: { short: '可能是我们的理解不同，可以再说具体一点吗？', full: '可能是我们理解的方向不同，我想先听清楚你的意思。可以告诉我具体是哪一部分吗？' },
-    direct: { short: '我们先对齐一下：你指的是哪一部分？', full: '先确认一下，你具体指的是哪部分？我们对齐预期后，再讨论怎么处理。' },
-  },
-  pause: {
-    natural: { short: '我想先停一下，整理好想法再聊。', full: '我想先停一下，给自己一点时间整理想法，准备好后再继续聊，不是故意不理你。' },
-    gentle: { short: '我想给自己一点时间，之后再好好聊。', full: '这件事我想认真聊，但现在想先整理一下自己的想法，之后我们再好好说。' },
-    direct: { short: '我现在需要暂停，之后再谈。', full: '我现在需要暂停这段讨论，等我整理好自己的想法再继续，不想在情绪里做决定。' },
-  },
-};
-
-export function coach(text: string, goal: Goal, profile: Profile): CoachingResult {
+export function coach(text: string, goal: Goal, profile: Profile, sceneId?: string, relationship?: RelationshipProfile): CoachingResult {
   const error = validateInput(text);
   if (error) throw new Error(error);
+  const scene = (sceneId && sceneById(sceneId)) || defaultSceneForGoal(goal);
   const threats = /(威胁|勒索|杀了|打死|不来.*曝光|跟踪|强迫)/.test(text);
   const manipulation = /(让.*内疚|逼.*答应|操控|假身份|制造嫉妒|骗.*交往)/.test(text);
-  const sources = [`偏好：${TONES.find(item => item.id === profile.tone)?.label}`, profile.short ? '长度：偏好短句' : '长度：允许完整表达'];
+  const sources = [`场景：${scene.label}（本地场景库）`, `偏好：${TONES.find(item => item.id === profile.tone)?.label}`, profile.short ? '长度：偏好短句' : '长度：允许完整表达'];
+  if (relationship) sources.push(`关系画像：${relationship.name}（${relationshipSummary(relationship)}；离线模板仅标注参考，不做语义理解）`);
   if (profile.samples.length) sources.push(`已有 ${profile.samples.length} 条本人样本；离线版尚不做语义风格学习`);
   else sources.push('尚无本人样本，只使用你选定的表达偏好');
   if (threats || manipulation) return {
@@ -186,13 +241,13 @@ export function coach(text: string, goal: Goal, profile: Profile): CoachingResul
   const candidates = TONES.map(tone => ({
     id: tone.id,
     label: tone.label,
-    text: TEXTS[goal][tone.id][profile.short ? 'short' : 'full'],
+    text: scene.templates[tone.id][profile.short ? 'short' : 'full'],
     reason: tone.id === 'natural' ? '更口语，保留自然的表达感。' : tone.id === 'gentle' ? '更柔和，同时把意思说清楚。' : '减少铺垫，直接表达决定与边界。',
   })).sort((a, b) => Number(b.id === profile.tone) - Number(a.id === profile.tone));
   return {
-    action: actions[goal],
-    explanation: `这是按“${GOALS.find(item => item.id === goal)?.label}”和表达偏好选择的固定模板，不是 AI 对聊天的语义分析。请按真实意思修改，不能保证对方的反应。`,
-    tip: PRACTICES[goal].tip,
+    action: actions[scene.goal as Goal] ?? actions[goal],
+    explanation: `这是按场景“${scene.label}”的本地模板与表达偏好选择的固定模板，不是 AI 对聊天的语义分析。场景要点：${scene.guidance}请按真实意思修改，不能保证对方的反应。`,
+    tip: scene.practice.tip,
     candidates, sources, safety: false,
   };
 }
@@ -231,10 +286,111 @@ export function sanitizeLocalData(value: unknown): LocalData {
   }
   const style = p?.style;
   if (style && typeof style.summary === 'string' && style.summary.length <= 120 && Array.isArray(style.cues) && style.cues.length <= 6 && style.cues.every(cue => typeof cue === 'string' && cue.length <= 80) && Array.isArray(style.sourceIds) && style.sourceIds.length > 0 && style.sourceIds.every(id => fresh.profile.samples.some(sample => sample.id === id))) fresh.profile.style = style;
-  if (Array.isArray(raw.practices)) fresh.practices = raw.practices.filter(r => r && GOALS.some(g => g.id === r.skill) && ['example', 'complete', 'independent'].includes(r.mode) && typeof r.independent === 'boolean' && typeof r.createdAt === 'string' && typeof r.id === 'string').slice(-20);
+  if (Array.isArray(raw.practices)) fresh.practices = raw.practices.filter(r => r && GOALS.some(g => g.id === r.skill) && ['example', 'complete', 'independent'].includes(r.mode) && typeof r.independent === 'boolean' && typeof r.createdAt === 'string' && typeof r.id === 'string').slice(-200).map(r => ({ ...r, sceneId: typeof r.sceneId === 'string' ? r.sceneId : undefined }));
   if (raw.feedback) {
     fresh.feedback.like = Number.isSafeInteger(raw.feedback.like) && raw.feedback.like >= 0 ? raw.feedback.like : 0;
     fresh.feedback.unlike = Number.isSafeInteger(raw.feedback.unlike) && raw.feedback.unlike >= 0 ? raw.feedback.unlike : 0;
   }
+  if (Array.isArray(raw.relationships)) {
+    fresh.relationships = raw.relationships
+      .filter(item => item && typeof item.id === 'string' && item.id.length > 0 && item.id.length <= 64 && typeof item.name === 'string' && item.name.trim().length > 0)
+      .slice(0, MAX_RELATIONSHIPS)
+      .map(item => ({
+        id: item.id,
+        name: item.name.slice(0, 24),
+        relationType: typeof item.relationType === 'string' ? item.relationType.slice(0, 24) : '',
+        preferences: typeof item.preferences === 'string' ? redact(item.preferences).slice(0, 240) : '',
+        sensitivities: typeof item.sensitivities === 'string' ? redact(item.sensitivities).slice(0, 240) : '',
+        recentState: typeof item.recentState === 'string' ? redact(item.recentState).slice(0, 240) : '',
+        updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt.slice(0, 80) : '',
+      }));
+  }
+  fresh.activeRelationshipId = typeof raw.activeRelationshipId === 'string' && fresh.relationships.some(item => item.id === raw.activeRelationshipId) ? raw.activeRelationshipId : '';
   return fresh;
+}
+
+export interface SkillProgress {
+  skill: Goal;
+  label: string;
+  independent: number;
+  assisted: number;
+  independentRate: number;
+}
+
+export interface PracticeProgress {
+  skills: SkillProgress[];
+  last7Days: { date: string; independent: number; assisted: number }[];
+  weakest: SkillProgress;
+  recommendation: { skill: Goal; sceneId: string; sceneLabel: string; reason: string };
+  totalIndependent: number;
+  totalAssisted: number;
+}
+
+export function practiceProgress(practices: PracticeRecord[], now: Date): PracticeProgress {
+  const skills = GOALS.map(goal => {
+    const records = practices.filter(item => item.skill === goal.id);
+    const independent = records.filter(item => item.independent).length;
+    const assisted = records.length - independent;
+    return { skill: goal.id, label: goal.label, independent, assisted, independentRate: records.length ? independent / records.length : 0 };
+  });
+  const localDayKey = (value: Date) => `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
+  const last7Days = Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (6 - index));
+    const key = localDayKey(day);
+    const records = practices.filter(item => {
+      const at = new Date(item.createdAt);
+      return !Number.isNaN(at.getTime()) && localDayKey(at) === key;
+    });
+    return { date: key, independent: records.filter(item => item.independent).length, assisted: records.filter(item => !item.independent).length };
+  });
+  const weakest = [...skills].sort((a, b) => a.independent - b.independent || a.independentRate - b.independentRate)[0];
+  const scene = defaultSceneForGoal(weakest.skill);
+  return {
+    skills,
+    last7Days,
+    weakest,
+    recommendation: {
+      skill: weakest.skill,
+      sceneId: scene.id,
+      sceneLabel: scene.label,
+      reason: weakest.independent === 0
+        ? `“${weakest.label}”还没有独立尝试记录，先从场景“${scene.label}”练一次（这是尝试记录，不是能力评分）。`
+        : `“${weakest.label}”独立尝试最少（${weakest.independent} 次），建议练场景“${scene.label}”。`,
+    },
+    totalIndependent: skills.reduce((sum, item) => sum + item.independent, 0),
+    totalAssisted: skills.reduce((sum, item) => sum + item.assisted, 0),
+  };
+}
+
+export function exportData(data: LocalData, now: string): string {
+  return JSON.stringify({
+    format: 'zhiji-local-export',
+    version: 1,
+    exportedAt: now,
+    profile: data.profile,
+    practices: data.practices,
+    feedback: data.feedback,
+    relationships: data.relationships,
+    note: '本导出只含本机档案、样本、练习、反馈计数与关系画像（用户手动填写），不含 AI 连接令牌或后端配置。',
+  }, null, 2);
+}
+
+export function deleteSamples(data: LocalData): LocalData {
+  return { ...data, profile: { ...data.profile, samples: [], style: null } };
+}
+
+export function deletePractices(data: LocalData): LocalData {
+  return { ...data, practices: [] };
+}
+
+export function deleteStyle(data: LocalData): LocalData {
+  return { ...data, profile: { ...data.profile, style: null } };
+}
+
+export function pruneOrphanStyle(data: LocalData): LocalData {
+  const style = data.profile.style;
+  if (style && !style.sourceIds.every(id => data.profile.samples.some(sample => sample.id === id))) {
+    return deleteStyle(data);
+  }
+  return data;
 }

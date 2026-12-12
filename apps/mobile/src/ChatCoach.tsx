@@ -4,25 +4,29 @@ import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { ArrowRight, Check, CheckCheck, Copy, FileText, Leaf, MessageCircle, Send, ShieldCheck, Sparkles, ThumbsDown, ThumbsUp, Upload, X } from 'lucide-react-native';
-import { coach, DEMOS, GOALS, importSamples, MAX_FILE_BYTES, MAX_INPUT, parseMessages, SCENES, validateInput, type CoachingResult, type Goal, type LocalData, type Message, type Speaker } from './coach';
+import { coach, DEMOS, GOALS, importSamples, MAX_FILE_BYTES, MAX_INPUT, parseMessages, relationshipSummary, SCENE_LIBRARY, sceneById, validateInput, type CoachingResult, type Goal, type LocalData, type Message, type Speaker } from './coach';
 import { Button, Card, Chip, Link, Notice, Pill, c, s } from './ui';
 import { VoiceHero } from './VoiceHero';
 import { AiConsent } from './AiConsent';
 import { consent, requestCoaching } from './ai';
-import { payloadProfile, type AiModel, type AiSettings, type AiResult } from './ai-core';
+import { DEFAULT_SCOPES, payloadProfile, payloadRelationship, type AiModel, type AiSettings, type AiResult, type ConsentScopes } from './ai-core';
 import { redact, type Profile } from './coach';
 
 export function ChatCoach({ data, update, compact, active, visible, aiSettings, models, onAiSettings, onProfile, onPractice, onConnect, notify }: {
   data: LocalData; update: (next: LocalData) => void; compact: boolean; active: boolean; visible: boolean; aiSettings: AiSettings; models: AiModel[]; onAiSettings: (next: AiSettings) => void; onProfile: () => void; onPractice: (goal: Goal) => void; onConnect: () => void; notify: (text: string) => void;
 }) {
   const [text, setText] = useState('');
-  const [scene, setScene] = useState<string>('日常');
+  const [relationshipId, setRelationshipId] = useState<string>(data.activeRelationshipId);
+  const relationship = data.relationships.find(item => item.id === relationshipId);
+  const [sceneId, setSceneId] = useState<string>('daily-decline');
+  const [scopes, setScopes] = useState<ConsentScopes>(DEFAULT_SCOPES);
+  const scene = sceneById(sceneId) ?? SCENE_LIBRARY[0];
   const [goal, setGoal] = useState<Goal>('decline');
   const [error, setError] = useState('');
   const [result, setResult] = useState<CoachingResult | AiResult | null>(null);
   const [mode, setMode] = useState<'ai' | 'local'>('ai');
   const [busy, setBusy] = useState(false);
-  const [cloudDraft, setCloudDraft] = useState<{ text: string; profile: Profile; model: AiModel } | null>(null);
+  const [cloudDraft, setCloudDraft] = useState<{ text: string; model: AiModel } | null>(null);
   const requestId = useRef(0);
   const controller = useRef<AbortController | null>(null);
   const selectedModel = models.find(model => model.id === aiSettings.selection);
@@ -80,10 +84,11 @@ export function ChatCoach({ data, update, compact, active, visible, aiSettings, 
     const validation = validateInput(text);
     if (validation) { setError(validation); return; }
     setError('');
-    if (mode === 'local') { displayResult(coach(text, goal, data.profile)); return; }
+    if (mode === 'local') { displayResult(coach(text, goal, data.profile, sceneId, relationship)); return; }
+    if (!scopes.conversation) { setError('对话原文授权已关闭，AI 教练无法分析；请在授权中开启，或改用离线示例。'); return; }
     if (!selectedModel || !aiSettings.token) { setError('请先到“我的 → AI 连接”连接电脑后端并获取模型列表。'); return; }
     if (!selectedModel.configured) { setError('当前供应商未配置密钥，请在电脑后端配置后重新检查模型。'); return; }
-    setCloudDraft({ text: redact(text), profile: payloadProfile(data.profile), model: selectedModel });
+    setCloudDraft({ text: redact(text), model: selectedModel });
   }
   async function sendToAi() {
     if (!cloudDraft) return;
@@ -92,7 +97,7 @@ export function ChatCoach({ data, update, compact, active, visible, aiSettings, 
     const current = ++requestId.current;
     controller.current = new AbortController();
     try {
-      const next = await requestCoaching(aiSettings, { selection: draft.model.id, consent: consent(draft.model, 'coaching'), text: draft.text, scene, goal, profile: draft.profile }, controller.current.signal);
+      const next = await requestCoaching(aiSettings, { selection: draft.model.id, consent: consent(draft.model, 'coaching', scopes), text: draft.text, scene: scene.category, sceneId, goal, profile: payloadProfile(data.profile, scopes), relationship: payloadRelationship(relationship, scopes) }, controller.current.signal);
       if (requestId.current !== current) return;
       if (next.provider !== draft.model.provider || next.model !== draft.model.model) throw new Error('返回的模型与授权不一致，未展示回复。');
       displayResult(next);
@@ -110,7 +115,7 @@ export function ChatCoach({ data, update, compact, active, visible, aiSettings, 
     <View style={{ gap: 12 }}>
       <View style={[s.row, { justifyContent: 'space-between' }]}><Text style={[s.body, { fontWeight: '600' }]}>不知道从哪里开始？</Text><Text style={s.small}>试试一个真实感的合成场景</Text></View>
       <View style={{ flexDirection: compact ? 'column' : 'row', gap: 10 }}>
-        {DEMOS.map((demo, index) => <Pressable key={demo.label} accessibilityRole="button" accessibilityLabel={demo.label} onPress={() => { changeText(demo.text); setScene(demo.scene); setGoal(demo.goal); }} style={({ pressed }) => [{ flex: compact ? undefined : 1, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c.paper, borderWidth: 1, borderColor: pressed ? '#A4B59D' : c.line, borderRadius: 14, padding: 15 }]}>
+        {DEMOS.map((demo, index) => <Pressable key={demo.label} accessibilityRole="button" accessibilityLabel={demo.label} onPress={() => { changeText(demo.text); const match = SCENE_LIBRARY.find(item => item.category === demo.scene && item.goal === demo.goal) ?? SCENE_LIBRARY[0]; setSceneId(match.id); setGoal(demo.goal); }} style={({ pressed }) => [{ flex: compact ? undefined : 1, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c.paper, borderWidth: 1, borderColor: pressed ? '#A4B59D' : c.line, borderRadius: 14, padding: 15 }]}>
           <View style={{ width: 31, height: 31, borderRadius: 10, backgroundColor: index === 1 ? '#2A2430' : c.light, justifyContent: 'center', alignItems: 'center' }}><MessageCircle size={15} color={index === 1 ? c.amber : c.green} /></View>
           <View style={{ flex: 1 }}><Text style={{ fontSize: 12, color: c.ink }}>{demo.label}</Text><Text style={[s.small, { marginTop: 3 }]}>{demo.scene} · 合成示例</Text></View><ArrowRight size={13} color={c.muted} />
         </Pressable>)}
@@ -124,8 +129,9 @@ export function ChatCoach({ data, update, compact, active, visible, aiSettings, 
           <Text style={s.muted}>先说说你真正想表达什么，而不是“怎样让对方满意”。</Text>
           <View style={s.wrap}><Chip label="真实 AI" active={mode === 'ai'} onPress={() => { invalidate(); setMode('ai'); }} /><Chip label="离线示例" active={mode === 'local'} onPress={() => { invalidate(); setMode('local'); }} /><Link label="配置电脑后端" onPress={onConnect} /></View>
           {mode === 'ai' && <View style={{ gap: 8 }}><Text style={s.small}>选择已配置的模型；切换供应商会要求重新确认发送。</Text><View style={s.wrap}>{models.length ? models.map(model => <Chip key={model.id} label={`${model.label} / ${model.model}${model.configured ? '' : ' · 未配置'}`} active={model.id === aiSettings.selection} onPress={() => onAiSettings({ ...aiSettings, selection: model.id })} />) : <Text style={s.small}>尚未连接后端，不会生成假 AI 回复。</Text>}</View></View>}
-          <View style={{ gap: 9 }}><Text style={[s.body, { fontSize: 12, fontWeight: '500' }]}>01 / 这次的沟通场景</Text><View style={s.wrap}>{SCENES.map(value => <Chip key={value} label={value} active={scene === value} onPress={() => { invalidate(); setScene(value); }} />)}</View></View>
+          <View style={{ gap: 9 }}><Text style={[s.body, { fontSize: 12, fontWeight: '500' }]}>01 / 这次的沟通场景（场景库 {SCENE_LIBRARY.length} 个）</Text><View style={s.wrap}>{SCENE_LIBRARY.map(value => <Chip key={value.id} label={value.label} active={sceneId === value.id} onPress={() => { invalidate(); setSceneId(value.id); setGoal(value.goal as Goal); }} />)}</View><Text style={s.small}>{scene.situation}要点：{scene.guidance}</Text></View>
           <View style={{ gap: 9 }}><Text style={[s.body, { fontSize: 12, fontWeight: '500' }]}>02 / 我想表达的真实意思</Text><View style={s.wrap}>{GOALS.map(value => <Chip key={value.id} label={value.label} active={goal === value.id} onPress={() => changeGoal(value.id)} />)}</View></View>
+          <View style={{ gap: 9 }}><Text style={[s.body, { fontSize: 12, fontWeight: '500' }]}>这次是和谁沟通（关系画像，可选）</Text><View style={s.wrap}><Chip label="不使用画像" active={!relationship} onPress={() => { invalidate(); setRelationshipId(''); }} />{data.relationships.map(item => <Chip key={item.id} label={`${item.name}${item.relationType ? ` · ${item.relationType}` : ''}`} active={relationshipId === item.id} onPress={() => { invalidate(); setRelationshipId(item.id); }} />)}</View>{relationship ? <Text style={s.small}>将参考你手动填写的要点：{relationshipSummary(relationship)}。真实 AI 仅在背景授权开启时发送这些要点。</Text> : <Text style={s.small}>还没有画像时建议更通用。在“我的分身”页花一分钟记下对方的沟通偏好，汇报、拒绝、道歉都会更贴合。</Text>}</View>
           <View style={{ gap: 9 }}>
             <View style={[s.row, { justifyContent: 'space-between' }]}><Text style={[s.body, { fontSize: 12, fontWeight: '500' }]}>03 / 当前聊天片段</Text><Pressable accessibilityRole="button" accessibilityLabel="清空聊天片段" onPress={() => changeText('')}><Text style={s.small}>清空</Text></Pressable></View>
             <TextInput accessibilityLabel="当前聊天片段" placeholder={'在这里粘贴一小段对话…\n\n我：谢谢你的邀请。\n对方：周末要不要一起看个展？'} placeholderTextColor="#707B92" multiline value={text} onChangeText={changeText} style={[s.input, { minHeight: 163, textAlignVertical: 'top', backgroundColor: '#0F121E' }]} />
@@ -166,9 +172,9 @@ export function ChatCoach({ data, update, compact, active, visible, aiSettings, 
       </View>
     </View>
 
-    <Card style={{ padding: 20 }}><View style={[s.row, { flexWrap: 'wrap', justifyContent: 'space-between' }]}><View style={{ flex: 1, minWidth: 200, gap: 5 }}><Text style={[s.body, { fontWeight: '600' }]}>关于关系，先看行为，不急着贴标签</Text><Text style={s.muted}>是否尊重拒绝、履行约定、愿意澄清期待，比一句话或回复速度更有参考价值。</Text></View><Pill>关系观察 · 后续版本</Pill></View></Card>
+    <Card style={{ padding: 20 }}><View style={[s.row, { flexWrap: 'wrap', justifyContent: 'space-between' }]}><View style={{ flex: 1, minWidth: 200, gap: 5 }}><Text style={[s.body, { fontWeight: '600' }]}>关系画像：先看行为，不急着贴标签</Text><Text style={s.muted}>{relationship ? `当前参考“${relationship.name}”：${relationshipSummary(relationship)}。画像是你的观察备忘，是否尊重拒绝、履行约定仍要看实际行为。` : '把对方的沟通偏好、在意点和近期状态记下来，教练建议会更贴合。是否尊重拒绝、履行约定，比一句话或回复速度更有参考价值。'}</Text></View>{relationship ? <Pill>画像已启用</Pill> : <Link label="去填写关系画像" onPress={onProfile} />}</View></Card>
 
-    {cloudDraft && <AiConsent model={cloudDraft.model} purpose="coaching" onCancel={() => setCloudDraft(null)} onAccept={() => void sendToAi()}><Text style={[s.body, { fontWeight: '600' }]}>当前选中片段（已辅助脱敏）</Text><Text style={s.body}>{cloudDraft.text}</Text><Text style={s.small}>本人样本：{cloudDraft.profile.samples.length} 条；偏好：{cloudDraft.profile.tone}；个人边界：{cloudDraft.profile.boundary || '未提供'}。</Text><Text style={s.small}>背景：{cloudDraft.profile.disclosure === 'exclude' ? '不发送' : cloudDraft.profile.disclosure === 'understand' ? '只用于内部行动判断，不提供给生成回复阶段' : '允许在回复中提及'}。{cloudDraft.profile.background || '无背景内容'}</Text>{cloudDraft.profile.samples.map(sample => <Text key={sample.id} style={s.small}>本人样本：{sample.text}</Text>)}</AiConsent>}
+    {cloudDraft && <AiConsent model={cloudDraft.model} purpose="coaching" scopes={scopes} onScopesChange={setScopes} onCancel={() => setCloudDraft(null)} onAccept={() => void sendToAi()}>{(() => { const previewProfile = payloadProfile(data.profile, scopes); return <><Text style={[s.body, { fontWeight: '600' }]}>当前选中片段（已辅助脱敏）</Text><Text style={s.body}>{scopes.conversation ? cloudDraft.text : '（对话原文授权已关闭，不会发送）'}</Text><Text style={s.small}>场景：{scene.label}；本人样本：{previewProfile.samples.length} 条；偏好：{previewProfile.tone}；个人边界：{previewProfile.boundary || '未提供'}。</Text><Text style={s.small}>背景：{!scopes.background ? '未授权，不发送' : previewProfile.disclosure === 'exclude' ? '不发送' : previewProfile.disclosure === 'understand' ? '只用于内部行动判断，不提供给生成回复阶段' : '允许在回复中提及'}。{previewProfile.background || '无背景内容'}</Text><Text style={s.small}>关系画像：{relationship ? (scopes.background ? `将发送要点（${relationshipSummary(relationship)}），不发送称呼原文以外的标识` : '背景未授权，不发送') : '未选择，不发送'}。</Text>{previewProfile.samples.map(sample => <Text key={sample.id} style={s.small}>本人样本：{sample.text}</Text>)}</>; })()}</AiConsent>}
 
     <Modal visible={preview !== null} animationType="fade" transparent onRequestClose={() => setPreview(null)}>
       <View style={{ flex: 1, backgroundColor: '#172A2373', justifyContent: 'center', alignItems: 'center', padding: compact ? 14 : 32 }}>

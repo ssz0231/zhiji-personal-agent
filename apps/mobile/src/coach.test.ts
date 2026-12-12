@@ -68,3 +68,74 @@ test('旧版与异常本机数据有明确安全默认值', () => {
   assert.equal(data.profile.samples.length, 0);
   assert.equal(data.feedback.like, 0);
 });
+
+import { SCENE_LIBRARY, coach as sceneCoach, deletePractices, deleteRelationship, deleteRelationships, deleteSamples, deleteStyle, exportData, practiceProgress, relationshipSummary, sanitizeLocalData as sanitizeAgain, sceneById, upsertRelationship, validateRelationship } from './coach.ts';
+
+test('场景库覆盖高频职场场景且离线模板来自场景定义', () => {
+  const ids = SCENE_LIBRARY.map(scene => scene.id);
+  for (const required of ['work-report', 'work-interview', 'work-negotiate', 'work-apologize', 'work-followup', 'work-overtime', 'work-cross-team']) assert.ok(ids.includes(required), required);
+  const result = sceneCoach('对方：请介绍一下你自己。', 'connect', emptyData().profile, 'work-interview');
+  assert.match(result.sources.join(' '), /场景：面试表达/);
+  assert.equal(result.candidates[0].text, sceneById('work-interview')?.templates.natural.short);
+});
+
+test('练习进度：空数据、跨天与辅助不计独立', () => {
+  const now = new Date('2026-12-12T12:00:00Z');
+  const empty = practiceProgress([], now);
+  assert.equal(empty.last7Days.length, 7);
+  assert.equal(empty.totalIndependent, 0);
+  const progress = practiceProgress([
+    { id: '1', skill: 'decline', mode: 'independent', independent: true, createdAt: '2026-12-12T01:00:00Z' },
+    { id: '2', skill: 'decline', mode: 'example', independent: false, createdAt: '2026-12-12T02:00:00Z' },
+    { id: '3', skill: 'connect', mode: 'independent', independent: true, createdAt: '2026-12-08T02:00:00Z' },
+  ], now);
+  const decline = progress.skills.find(item => item.skill === 'decline');
+  assert.equal(decline?.independent, 1);
+  assert.equal(decline?.assisted, 1);
+  assert.equal(progress.last7Days[6].independent, 1);
+  assert.equal(progress.last7Days[2].independent, 1);
+  assert.ok(progress.recommendation.sceneId);
+  assert.match(progress.recommendation.reason, /不是能力评分|独立尝试最少/);
+});
+
+test('关系画像：校验、增删改、清洗与离线教练标注', () => {
+  const base = { id: 'r1', name: '直属领导', relationType: '领导', preferences: '先结论后过程', sensitivities: '在意迟到', recentState: '赶项目', updatedAt: '2026-12-12' };
+  assert.equal(validateRelationship(base), null);
+  assert.ok(validateRelationship({ ...base, name: '  ' }));
+  assert.ok(validateRelationship({ ...base, preferences: '字'.repeat(241) }));
+  let data = upsertRelationship(emptyData(), base);
+  assert.equal(data.relationships.length, 1);
+  assert.equal(data.activeRelationshipId, 'r1');
+  data = upsertRelationship(data, { ...base, preferences: '先结论，电话 13800138000' });
+  assert.equal(data.relationships.length, 1);
+  assert.doesNotMatch(data.relationships[0].preferences, /13800138000/);
+  assert.match(relationshipSummary(data.relationships[0]), /关系：领导/);
+  const result = sceneCoach('对方：方案再改改。', 'clarify', data.profile, 'work-report', data.relationships[0]);
+  assert.match(result.sources.join(' '), /关系画像：直属领导/);
+  const cleaned = sanitizeAgain({ version: 1, relationships: [base, { id: '', name: '坏数据' }, { id: 'r2', name: 123 }], activeRelationshipId: 'missing' });
+  assert.equal(cleaned.relationships.length, 1);
+  assert.equal(cleaned.activeRelationshipId, '');
+  assert.equal(deleteRelationship(data, 'r1').relationships.length, 0);
+  assert.equal(deleteRelationships(data).activeRelationshipId, '');
+});
+
+test('导出含版本与时间且不含令牌，分项删除互不影响', () => {
+  const data = emptyData();
+  data.profile.samples = [{ id: 's1', text: '好呀', source: 'manual', createdAt: '2026-12-12' }];
+  data.profile.style = { summary: '短句', cues: ['直接'], sourceIds: ['s1'] };
+  data.practices = [{ id: 'p1', skill: 'decline', mode: 'independent', independent: true, createdAt: '2026-12-12' }];
+  data.relationships = [{ id: 'r1', name: '领导', relationType: '领导', preferences: '先结论', sensitivities: '', recentState: '', updatedAt: '2026-12-12' }];
+  const exported = JSON.parse(exportData(data, '2026-12-12T00:00:00Z'));
+  assert.equal(exported.relationships.length, 1);
+  assert.equal(deleteRelationships(data).profile.samples.length, 1);
+  assert.equal(exported.version, 1);
+  assert.equal(exported.exportedAt, '2026-12-12T00:00:00Z');
+  assert.doesNotMatch(JSON.stringify(exported), /APP_ACCESS_TOKEN|Bearer/);
+  const noSamples = deleteSamples(data);
+  assert.equal(noSamples.profile.samples.length, 0);
+  assert.equal(noSamples.profile.style, null);
+  assert.equal(noSamples.practices.length, 1);
+  assert.equal(deletePractices(data).practices.length, 0);
+  assert.equal(deletePractices(data).profile.samples.length, 1);
+  assert.equal(deleteStyle(data).profile.samples.length, 1);
+});

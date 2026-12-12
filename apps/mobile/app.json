@@ -2,14 +2,16 @@
   "expo": {
     "name": "知己 · 个人沟通教练",
     "slug": "zhiji-personal-coach",
-    "version": "0.2.0",
-    "plugins": ["./plugins/withLocalBackend.cjs"],
+    "version": "0.4.0",
+    "plugins": [
+      "./plugins/withLocalBackend.cjs"
+    ],
     "icon": "./assets/icon.png",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "android": {
       "package": "com.personalagent.zhiji.preview",
-      "versionCode": 2,
+      "versionCode": 3,
       "allowBackup": false,
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
