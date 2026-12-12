@@ -2,7 +2,7 @@
 
 **个人 AI 沟通教练：Android 应用配合受保护的本地模型后端，在明确同意与披露边界下，提供个性化表达建议。**
 
-> 公网展示页：https://ssz0231.github.io/zhiji-personal-agent/（静态介绍页；应用与后端仍为个人自托管）
+> 公网展示页：https://xiyangsuna.github.io/zhiji-personal-agent/（静态介绍页；应用与后端仍为个人自托管）
 
 ## 是什么
 
