@@ -83,6 +83,24 @@ cd services/api && pytest
 - AI 功能启用前需要明确同意；隐私说明在 App 内可随时查看
 - 模型调用经由你自己部署的后端转发，后端用访问令牌保护；密钥只存在后端 `.env`，不进 App、不进仓库
 - 个人档案与风格数据以本地使用为前提设计；接入云端模型时，发送内容以你同意的范围为准
+- 完整说明与启用云端模型前的自查清单：[PRIVACY.md](PRIVACY.md)
+
+## 文档
+
+- [PRIVACY.md](PRIVACY.md) — 隐私与同意边界、数据流向、启用前自查清单
+- [docs/examples.md](docs/examples.md) — 示例对话（虚构标注）：教练建议长什么样
+- [docs/env-guide.md](docs/env-guide.md) — `.env` 每个变量填什么、令牌怎么生成
+- [docs/troubleshooting.md](docs/troubleshooting.md) — 连不上后端/模型无回复/真机问题排查
+- [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md)
+
+## 路线（P2 候选，按「真的好用」排序）
+
+- [ ] 真实模型 live 联调 + Android 真机完整验证（当前最大缺口）
+- [ ] 本地模型一键接入（如 Ollama）：数据完全不出设备，对标隐私优先教练
+- [ ] 练习进度与风格变化趋势：进步可视化，而不只是单次反馈
+- [ ] 场景库扩充：汇报、面试、谈判、拒绝、道歉等高频场景模板
+- [ ] 同意范围细粒度开关：按数据类型（风格摘要/对话原文）分别授权
+- [ ] 数据导出与一键删除：档案可带走、可彻底清除
 
 ## 现状与限制
 
