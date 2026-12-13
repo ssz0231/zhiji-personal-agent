@@ -1,15 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Linking, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { ArrowRight, Check, CheckCheck, Copy, FileText, Leaf, MessageCircle, Send, ShieldCheck, Sparkles, ThumbsDown, ThumbsUp, Upload, X } from 'lucide-react-native';
-import { coach, DEMOS, GOALS, importSamples, MAX_FILE_BYTES, MAX_INPUT, parseMessages, relationshipSummary, SCENE_LIBRARY, sceneById, validateInput, type CoachingResult, type Goal, type LocalData, type Message, type Speaker } from './coach';
+import { coach, DEMOS, GOALS, importSamples, MAX_FILE_BYTES, MAX_INPUT, parseMessages, practiceProgress, relationshipSummary, SCENE_LIBRARY, sceneById, validateInput, type CoachingResult, type Goal, type LocalData, type Message, type Speaker } from './coach';
 import { Button, Card, Chip, Link, Notice, Pill, c, s } from './ui';
 import { VoiceHero } from './VoiceHero';
 import { AiConsent } from './AiConsent';
-import { consent, requestCoaching } from './ai';
-import { DEFAULT_SCOPES, payloadProfile, payloadRelationship, type AiModel, type AiSettings, type AiResult, type ConsentScopes } from './ai-core';
+import { consent, getDailyBrief, requestCoaching } from './ai';
+import { DEFAULT_SCOPES, payloadProfile, payloadRelationship, type AiModel, type AiSettings, type AiResult, type ConsentScopes, type DailyBrief, type SourceItem } from './ai-core';
 import { redact, type Profile } from './coach';
 
 export function ChatCoach({ data, update, compact, active, visible, aiSettings, models, onAiSettings, onProfile, onPractice, onConnect, notify }: {
@@ -36,6 +36,29 @@ export function ChatCoach({ data, update, compact, active, visible, aiSettings, 
   const [ownership, setOwnership] = useState(false);
   const [saveSamples, setSaveSamples] = useState(false);
   const [importError, setImportError] = useState('');
+  const [brief, setBrief] = useState<DailyBrief | null>(null);
+  const [briefBusy, setBriefBusy] = useState(false);
+  const [briefError, setBriefError] = useState('');
+  const localProgress = practiceProgress(data.practices, new Date());
+  async function loadBrief() {
+    if (!aiSettings.token) { setBriefError('后端未连接'); return; }
+    setBriefBusy(true); setBriefError('');
+    try {
+      const recentScenes = [...new Set(data.practices.slice(-8).map(item => item.sceneId).filter((id): id is string => !!id))];
+      const weakSkill = data.practices.length ? localProgress.weakest.skill : '';
+      setBrief(await getDailyBrief(aiSettings, weakSkill, recentScenes));
+    } catch (e) { setBriefError(e instanceof Error ? e.message : '简报加载失败'); }
+    finally { setBriefBusy(false); }
+  }
+  useEffect(() => { if (visible) void loadBrief(); }, [visible, aiSettings.token]);
+  function briefItem(item: SourceItem, label: string) {
+    return <Pressable accessibilityRole="link" accessibilityLabel={`打开出处：${item.title}`} onPress={() => void Linking.openURL(item.url)} style={{ padding: 12, borderWidth: 1, borderColor: c.line, borderRadius: 12, gap: 4 }}>
+      <Text style={[s.small, { fontWeight: '600' }]}>{label}</Text>
+      <Text style={[s.body, { fontSize: 13, fontWeight: '500' }]}>{item.title}</Text>
+      {!!item.summary && <Text style={s.small}>{item.summary}</Text>}
+      <Text style={s.small}>来源：{item.sourceId} · 点开看原文</Text>
+    </Pressable>;
+  }
   function invalidate() { requestId.current++; controller.current?.abort(); controller.current = null; setBusy(false); setCloudDraft(null); setResult(null); }
   useEffect(() => { invalidate(); }, [data.profile, aiSettings, visible]);
   useEffect(() => () => { requestId.current++; controller.current?.abort(); }, []);
@@ -111,6 +134,22 @@ export function ChatCoach({ data, update, compact, active, visible, aiSettings, 
 
   return <View style={{ gap: 24 }}>
     <VoiceHero compact={compact} active={active} profile={data.profile} onProfile={onProfile} />
+
+    <Card>
+      <View style={[s.row, { justifyContent: 'space-between', flexWrap: 'wrap' }]}><View style={s.row}><Sparkles size={19} color={c.green} /><Text style={s.title}>今日简报</Text></View><Pill>{brief ? brief.date : '本地推荐'}</Pill></View>
+      {brief ? <View style={{ gap: 10 }}>
+        {brief.inspiration && briefItem(brief.inspiration, '今日沟通灵感')}
+        {brief.weaknessMaterial ? briefItem(brief.weaknessMaterial, `与你弱项相关的素材（匹配分 ${brief.weaknessMaterial.matchScore ?? '-'}）`) : <Text style={s.muted}>{brief.emptyReason || '当前缓存里暂无与推荐场景达标相关的素材，刷新数据源后再看。'}</Text>}
+        {!!brief.jobSignals.length && <View style={{ gap: 6 }}><Text style={[s.body, { fontSize: 13, fontWeight: '600' }]}>岗位技能信号 top3</Text><View style={s.wrap}>{brief.jobSignals.map(signal => <Pill key={signal.skill}>{signal.skill} ×{signal.count}</Pill>)}</View></View>}
+        <Notice icon={Leaf}>今日推荐练习：{brief.recommendedScene.label}。{brief.recommendedScene.reason}</Notice>
+        <View style={[s.row, { flexWrap: 'wrap' }]}><Button label={`去练“${brief.recommendedScene.label}”`} icon={ArrowRight} onPress={() => onPractice(brief.recommendedScene.goal as Goal)} /><Button label={briefBusy ? '刷新中…' : '刷新简报'} secondary onPress={() => void loadBrief()} disabled={briefBusy} /></View>
+        <Text style={s.small}>{brief.note}</Text>
+      </View> : <View style={{ gap: 10 }}>
+        <Notice icon={Leaf}>今日推荐练习：{localProgress.recommendation.sceneLabel}。{localProgress.recommendation.reason}</Notice>
+        <Text style={s.muted}>{aiSettings.token ? `简报暂未加载${briefError ? `（${briefError}）` : ''}，先按本地练习记录推荐；连接后端后可看到灵感、弱项素材与岗位信号。` : '后端未连接：先按本地练习记录推荐。连接电脑后端后，这里会显示今日灵感、与弱项相关的真实素材和岗位信号。'}</Text>
+        <View style={[s.row, { flexWrap: 'wrap' }]}><Button label={`去练“${localProgress.recommendation.sceneLabel}”`} icon={ArrowRight} onPress={() => onPractice(localProgress.recommendation.skill)} />{aiSettings.token ? <Button label={briefBusy ? '刷新中…' : '刷新简报'} secondary onPress={() => void loadBrief()} disabled={briefBusy} /> : <Link label="连接后端看完整简报" onPress={onConnect} />}</View>
+      </View>}
+    </Card>
 
     <View style={{ gap: 12 }}>
       <View style={[s.row, { justifyContent: 'space-between' }]}><Text style={[s.body, { fontWeight: '600' }]}>不知道从哪里开始？</Text><Text style={s.small}>试试一个真实感的合成场景</Text></View>

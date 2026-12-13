@@ -153,7 +153,7 @@ def test_health_reports_providers_without_secrets_and_request_id_header():
         response = client.get('/health')
         assert response.status_code == 200
         body = response.json()
-        assert body['version'] == '0.4.0'
+        assert body['version'] == '0.5.0'
         assert body['providers'] == {'deepseek': {'configured': True}, 'bailian': {'configured': False}, 'ollama': {'configured': False}}
         assert KEY not in response.text and TOKEN not in response.text
         assert response.headers.get('x-request-id')

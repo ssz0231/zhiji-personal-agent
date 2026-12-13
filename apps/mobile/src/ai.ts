@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
-import { defaultAiSettings, isAiResult, isInsights, isPlatformCatalog, isPracticeFeedbackResult, validateBackendUrl, type AdapterEntry, type AiModel, type AiSettings, type ConsentScopes, type Insights, type PlatformEntry, type PracticeFeedbackResult, type Purpose } from './ai-core';
+import { defaultAiSettings, isAiResult, isDailyBrief, isInsights, isPlatformCatalog, isPracticeFeedbackResult, validateBackendUrl, type AdapterEntry, type AiModel, type AiSettings, type ConsentScopes, type DailyBrief, type Insights, type PlatformEntry, type PracticeFeedbackResult, type Purpose } from './ai-core';
 
 const KEY = 'zhiji-ai-connection-v1';
 let writes = Promise.resolve();
@@ -104,6 +104,16 @@ export async function clearAdapterData(settings: AiSettings, id: string) {
 export async function getInsights(settings: AiSettings, signal?: AbortSignal): Promise<Insights> {
   const data = await apiRequest(settings, '/api/insights', undefined, signal);
   if (!isInsights(data)) throw new Error('后端洞察结构不合格。');
+  return data;
+}
+
+export async function getDailyBrief(settings: AiSettings, weakSkill: string, recentScenes: string[], signal?: AbortSignal): Promise<DailyBrief> {
+  const params = new URLSearchParams();
+  if (weakSkill) params.set('weakSkill', weakSkill);
+  if (recentScenes.length) params.set('recentScenes', recentScenes.slice(0, 12).join(','));
+  const query = params.toString();
+  const data = await apiRequest(settings, `/api/daily-brief${query ? `?${query}` : ''}`, undefined, signal);
+  if (!isDailyBrief(data)) throw new Error('后端简报结构不合格。');
   return data;
 }
 

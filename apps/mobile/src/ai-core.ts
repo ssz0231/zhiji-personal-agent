@@ -191,6 +191,25 @@ export function isPlatformCatalog(value: unknown): value is { platforms: Platfor
   return Array.isArray(data.platforms) && data.platforms.every(item => item && typeof item.id === 'string' && typeof item.platform === 'string' && ['A', 'B', 'C'].includes(item.tier) && typeof item.status === 'string');
 }
 
+export interface DailyBrief {
+  date: string;
+  generatedAt: string;
+  inspiration: SourceItem | null;
+  weaknessMaterial: (SourceItem & { matchScore?: number }) | null;
+  jobSignals: { skill: string; count: number }[];
+  recommendedScene: { id: string; label: string; goal: string; reason: string };
+  basis: string;
+  emptyReason: string;
+  note: string;
+}
+
+export function isDailyBrief(value: unknown): value is DailyBrief {
+  if (!value || typeof value !== 'object') return false;
+  const data = value as Partial<DailyBrief>;
+  return typeof data.date === 'string' && Array.isArray(data.jobSignals)
+    && !!data.recommendedScene && typeof data.recommendedScene.id === 'string' && typeof data.recommendedScene.reason === 'string';
+}
+
 export function isInsights(value: unknown): value is Insights {
   if (!value || typeof value !== 'object') return false;
   const data = value as Partial<Insights>;

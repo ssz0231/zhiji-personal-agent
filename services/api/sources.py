@@ -25,7 +25,7 @@ from config import Settings
 from platforms import PLATFORMS, SENSITIVE_KEYWORDS
 from scenes import SCENES
 
-USER_AGENT = 'zhiji-personal-agent/0.4 (+https://github.com/xiyangsuna/zhiji-personal-agent)'
+USER_AGENT = 'zhiji-personal-agent/0.5 (+https://github.com/xiyangsuna/zhiji-personal-agent)'
 MIN_REFRESH_INTERVAL = 5.0
 
 SKILL_KEYWORDS = [
@@ -60,6 +60,147 @@ def _is_sensitive(text: str) -> bool:
     return any(word.lower() in lowered for word in SENSITIVE_KEYWORDS)
 
 
+# ---------- 场景相关性评分（v0.5：标题权重高于摘要，弱命中不入选） ----------
+SCENE_MATCH_THRESHOLD = 3
+_TITLE_TAG_WEIGHT = 3
+_SUMMARY_TAG_WEIGHT = 1
+_ITEM_TAG_BONUS = 1
+
+
+def _tag_hits(tag: str, text: str) -> bool:
+    lowered_tag = tag.lower()
+    lowered = text.lower()
+    if re.fullmatch(r'[a-z0-9 _-]+', lowered_tag):
+        return re.search(rf'\b{re.escape(lowered_tag)}\b', lowered) is not None
+    return lowered_tag in lowered
+
+
+def scene_match_score(item: dict, scene: dict) -> int:
+    """场景标签命中评分：标题命中 +3、摘要命中 +1、标签同时在条目 tags 中再 +1。"""
+    title = item.get('title') or ''
+    summary = item.get('summary') or ''
+    item_tags = {str(tag).lower() for tag in item.get('tags') or []}
+    score = 0
+    for tag in scene['tags']:
+        if _tag_hits(tag, title):
+            score += _TITLE_TAG_WEIGHT
+        elif _tag_hits(tag, summary):
+            score += _SUMMARY_TAG_WEIGHT
+        if tag.lower() in item_tags:
+            score += _ITEM_TAG_BONUS
+    return score
+
+
+COMMUNICATION_CONTEXT = [
+    '沟通', '表达', '说话', '聊天', '对话', '面试', '职场', '朋友', '家人', '家庭',
+    '领导', '同事', '拒绝', '道歉', '谈判', '汇报', '求职', '恋爱', '亲子', '孩子', '父母',
+    '相处', '回复', '消息', '邀请', '加班', '人际', '倾听', '倾诉', '安慰', '夸奖',
+    'communication', 'interview', 'conversation', 'workplace', 'relationship', 'negotiation',
+]
+
+
+def _has_communication_context(item: dict) -> bool:
+    haystack = f"{item.get('title') or ''} {item.get('summary') or ''}"
+    return any(_tag_hits(word, haystack) for word in COMMUNICATION_CONTEXT)
+
+
+def _scene_passes(item: dict, scene: dict, score: int) -> bool:
+    """达标条件：分数过阈值，且（命中 ≥2 个不同标签 或 有沟通语境佐证）。
+
+    单标签命中（如物理题标题里的“空间”）没有沟通语境时视为误命中，宁缺毋滥。
+    """
+    if score < SCENE_MATCH_THRESHOLD:
+        return False
+    haystack = f"{item.get('title') or ''} {item.get('summary') or ''}"
+    distinct = sum(1 for tag in scene['tags'] if _tag_hits(tag, haystack))
+    return distinct >= 2 or _has_communication_context(item)
+
+
+def matched_scenes(item: dict) -> list[tuple[dict, int]]:
+    """返回达标的 (场景, 分数)，按分数降序。"""
+    scored = [(scene, scene_match_score(item, scene)) for scene in SCENES]
+    return sorted((pair for pair in scored if _scene_passes(item, pair[0], pair[1])), key=lambda pair: -pair[1])
+
+
+# ---------- 跨频道去重（v0.5：同 URL 只进最匹配的一个频道） ----------
+CHANNEL_LIMIT = 10
+CHANNEL_PRIORITY = ['岗位与面试信号', '沟通课程与文章', '场景素材', '工具动态', '表达素材', '热点话题']
+_TOOL_SOURCES = {'github', 'gitlab', 'gitee', 'huggingface', 'openrouter', 'mcp-registry'}
+_HOT_SOURCES = {'zhihu', 'weibo', 'v2ex', 'bilibili', 'hackernews'}
+_KIND_AFFINITY = {
+    'job': {'岗位与面试信号': 6},
+    'material': {'沟通课程与文章': 4, '工具动态': 2},
+    'inspiration': {'表达素材': 4, '热点话题': 3},
+}
+
+
+def channel_affinity(item: dict, channel: str) -> int:
+    score = _KIND_AFFINITY.get(item.get('kind') or '', {}).get(channel, 0)
+    tags = {str(tag).lower() for tag in item.get('tags') or []}
+    if channel == '沟通课程与文章' and tags & {word.lower() for word in SKILL_KEYWORDS}:
+        score += 2
+    if channel == '岗位与面试信号' and tags & {'interview', 'communication', '面试', '沟通'}:
+        score += 2
+    if channel == '工具动态' and item.get('sourceId') in _TOOL_SOURCES:
+        score += 3
+    if channel == '热点话题' and item.get('sourceId') in _HOT_SOURCES:
+        score += 2
+    if channel == '场景素材' and matched_scenes(item):
+        score += 3
+    return score
+
+
+GOAL_LABELS = {'connect': '表达兴趣', 'decline': '礼貌拒绝', 'clarify': '澄清误会', 'pause': '稍后再聊'}
+
+_SIGNAL_SKILL_MAP = [
+    ({'interview', '面试', '求职'}, 'connect'),
+    ({'negotiation', '谈判', '协商'}, 'clarify'),
+    ({'communication', '沟通', 'presentation', '汇报', '表达'}, 'clarify'),
+    ({'collaboration', '协作'}, 'connect'),
+]
+
+
+def _skill_for_signal(signal: str) -> str:
+    lowered = (signal or '').lower()
+    for words, goal in _SIGNAL_SKILL_MAP:
+        if lowered in words or any(word in lowered for word in words):
+            return goal
+    return ''
+
+
+def _scenes_for_goal(goal: str) -> list[dict]:
+    return [scene for scene in SCENES if scene.get('goal') == goal] or list(SCENES[:1])
+
+
+def _recommended_scene(goal: str, recent: list[str]) -> dict:
+    candidates = _scenes_for_goal(goal)
+    for scene in candidates:
+        if scene['id'] not in recent:
+            return scene
+    return candidates[0]
+
+
+def assign_channels(diversified: list[dict]) -> dict[str, list[dict]]:
+    """按亲和度贪心分配：同 URL 至多进一个频道；满员试次高；频道不足由次优补位。"""
+    channels: dict[str, list[dict]] = {}
+    placed: set[str] = set()
+    for item in diversified:
+        url = item.get('url') or ''
+        if not url or url in placed:
+            continue
+        candidates = [tag for tag in item.get('useTags') or []]
+        if not candidates:
+            continue
+        ranked = sorted(candidates, key=lambda ch: (-channel_affinity(item, ch), CHANNEL_PRIORITY.index(ch) if ch in CHANNEL_PRIORITY else len(CHANNEL_PRIORITY)))
+        for channel in ranked:
+            bucket = channels.setdefault(channel, [])
+            if len(bucket) < CHANNEL_LIMIT:
+                bucket.append(item)
+                placed.add(url)
+                break
+    return channels
+
+
 def _item(source_id: str, kind: str, title: str, url: str, summary: str = '', published: str = '', tags: list[str] | None = None) -> dict:
     return {'sourceId': source_id, 'kind': kind, 'title': _clean(title, 160), 'url': url, 'summary': _clean(summary), 'publishedAt': published or '', 'fetchedAt': _now(), 'tags': tags or []}
 
@@ -79,7 +220,8 @@ def clean_pipeline(items: list[dict], use_tags: list[str]) -> list[dict]:
         seen.add(url)
         haystack = f'{title} {summary}'.lower()
         tags = list(dict.fromkeys([*(item.get('tags') or []), *_tags_for(haystack)]))[:8]
-        scenes = [scene['id'] for scene in SCENES if any(tag.lower() in haystack for tag in scene['tags'])][:3]
+        probe = {**item, 'title': title, 'summary': summary, 'tags': tags}
+        scenes = [scene['id'] for scene, _score in matched_scenes(probe)][:3]
         cleaned.append({**item, 'title': title, 'summary': summary, 'tags': tags, 'sceneIds': scenes, 'useTags': use_tags})
     return cleaned
 
@@ -602,6 +744,29 @@ class SourceStore:
         return extract_page(response.text, raw_url.strip())
 
     # ---------- 洞察（分频道） ----------
+    def _scene_materials(self, items: list[dict]) -> dict[str, list[dict]]:
+        """场景素材按相关性评分重算（不沿用旧 sceneIds），达标才入选并标注 matchScore。"""
+        materials: dict[str, list[dict]] = {}
+        for scene in SCENES:
+            scored = []
+            for item in items:
+                score = scene_match_score(item, scene)
+                if _scene_passes(item, scene, score):
+                    scored.append({**item, 'matchScore': score})
+            if scored:
+                materials[scene['id']] = sorted(scored, key=lambda entry: -entry['matchScore'])[:3]
+        return materials
+
+    def _job_signals(self, items: list[dict]) -> list[dict]:
+        job_counts: dict[str, int] = {}
+        for item in items:
+            if item['kind'] != 'job':
+                continue
+            words = {*(item.get('tags') or []), *_tags_for(f"{item['title']} {item['summary']}")}
+            for word in words:
+                job_counts[word] = job_counts.get(word, 0) + 1
+        return [{'skill': word, 'count': count} for word, count in sorted(job_counts.items(), key=lambda pair: -pair[1])][:15]
+
     def insights(self, adapters=None) -> dict:
         items = self.all_items(adapters)
         today = datetime.now(timezone.utc).date().isoformat()
@@ -615,26 +780,11 @@ class SourceStore:
             for queue in queues:
                 diversified.append(queue.pop(0))
             queues = [queue for queue in queues if queue]
-        channels: dict[str, list[dict]] = {}
-        for item in diversified:
-            for tag in item.get('useTags') or []:
-                channels.setdefault(tag, []).append(item)
-        channels = {tag: channel_items[:10] for tag, channel_items in channels.items()}
+        channels = assign_channels(diversified)
         inspiration_pool = channels.get('表达素材') or channels.get('热点话题') or items
         daily = inspiration_pool[sum(ord(char) for char in today) % len(inspiration_pool)] if inspiration_pool else None
-        scene_materials: dict[str, list[dict]] = {}
-        for scene in SCENES:
-            matched = [item for item in items if scene['id'] in (item.get('sceneIds') or [])]
-            if matched:
-                scene_materials[scene['id']] = matched[:3]
-        job_counts: dict[str, int] = {}
-        for item in items:
-            if item['kind'] != 'job':
-                continue
-            words = {*(item.get('tags') or []), *_tags_for(f"{item['title']} {item['summary']}")}
-            for word in words:
-                job_counts[word] = job_counts.get(word, 0) + 1
-        job_signals = [{'skill': word, 'count': count} for word, count in sorted(job_counts.items(), key=lambda pair: -pair[1])][:15]
+        scene_materials = self._scene_materials(items)
+        job_signals = self._job_signals(items)
         return {
             'date': today,
             'dailyInspiration': daily,
@@ -643,6 +793,59 @@ class SourceStore:
             'jobSignals': job_signals,
             'totalItems': len(items),
             'note': '素材来自公开平台并标注出处，热点已过滤政治/敏感话题；无缓存时本地场景库仍完整可用。' if items else '尚无外部素材缓存：本地场景库完整可用，可在数据源页刷新公开数据。',
+        }
+
+    # ---------- 每日简报 ----------
+    def daily_brief(self, adapters=None, weak_skill: str = '', recent_scenes: list[str] | None = None) -> dict:
+        items = self.all_items(adapters)
+        today = datetime.now(timezone.utc).date().isoformat()
+        recent = [scene_id for scene_id in (recent_scenes or []) if scene_id]
+        job_signals = self._job_signals(items)
+        materials = self._scene_materials(items)
+
+        inspiration = None
+        if items:
+            pool = [item for item in items if item.get('kind') == 'inspiration'] or items
+            inspiration = pool[sum(ord(char) for char in today) % len(pool)]
+
+        skill = weak_skill if weak_skill in GOAL_LABELS else ''
+        basis = 'weakness' if skill else ''
+        if not skill and job_signals:
+            skill = _skill_for_signal(job_signals[0]['skill'])
+            basis = 'job-signal' if skill else ''
+        if not skill:
+            skill = 'connect'
+            basis = 'default'
+
+        scene = _recommended_scene(skill, recent)
+        weakness_material = None
+        for candidate in _scenes_for_goal(skill):
+            if materials.get(candidate['id']):
+                weakness_material = materials[candidate['id']][0]
+                break
+        # 弱项场景无达标素材时如实给 null，不拿无关场景素材充数（宁缺毋滥）。
+
+        if basis == 'weakness':
+            reason = f'按你的练习记录，“{GOAL_LABELS[skill]}”是当前相对薄弱的技能，今天先练场景“{scene["label"]}”（这是尝试记录的建议，不是能力评分）。'
+        elif basis == 'job-signal':
+            top = job_signals[0]
+            reason = f'你还没有练习记录；岗位信号里“{top["skill"]}”出现 {top["count"]} 次居首，今天推荐练场景“{scene["label"]}”热身。'
+        else:
+            reason = f'暂无练习记录与岗位信号，先从场景“{scene["label"]}”开始第一次练习。'
+        if scene['id'] in recent:
+            reason += '（该技能场景近期都练过，今天再巩固一次。）'
+
+        empty_reason = '' if items else '尚无外部素材缓存：简报先给出本地推荐场景，可在数据源页刷新公开数据后重新生成。'
+        return {
+            'date': today,
+            'generatedAt': _now(),
+            'inspiration': inspiration,
+            'weaknessMaterial': weakness_material,
+            'jobSignals': job_signals[:3],
+            'recommendedScene': {'id': scene['id'], 'label': scene['label'], 'goal': scene['goal'], 'reason': reason},
+            'basis': basis,
+            'emptyReason': empty_reason,
+            'note': '素材来自公开平台并标注出处；推荐依据为本地练习记录或岗位信号，不宣称能力评分。' + ('' if weakness_material else '当前缓存里暂无与推荐场景达标相关的素材，刷新数据源后再看。'),
         }
 
 

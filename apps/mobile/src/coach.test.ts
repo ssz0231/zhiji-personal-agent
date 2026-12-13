@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { coach, emptyData, importSamples, isIndependent, MAX_INPUT, parseMessages, practiceFeedback, PRACTICES, redact, sanitizeLocalData, validateInput } from './coach.ts';
+import { coach, emptyData, importSamples, isIndependent, MAX_INPUT, parseMessages, practiceFeedback, PRACTICES, redact, sanitizeLocalData, validateInput, weeklyReview, weeklyReviewMarkdown } from './coach.ts';
 
 test('拒绝空白与超长输入，不静默截断', () => {
   assert.ok(validateInput('   '));
@@ -96,6 +96,45 @@ test('练习进度：空数据、跨天与辅助不计独立', () => {
   assert.equal(progress.last7Days[2].independent, 1);
   assert.ok(progress.recommendation.sceneId);
   assert.match(progress.recommendation.reason, /不是能力评分|独立尝试最少/);
+});
+
+test('周复盘：跨周边界、空数据、连续断裂与上周无数据', () => {
+  const rec = (id: string, skill: 'decline' | 'connect', independent: boolean, createdAt: string) => ({ id, skill, mode: independent ? 'independent' as const : 'example' as const, independent, createdAt });
+  // 2026-12-13 是周日（本周 12-07 周一至 12-13 周日）；用本地时间构造避免时区漂移
+  const now = new Date(2026, 11, 13, 12, 0, 0);
+  const empty = weeklyReview([], now);
+  assert.equal(empty.thisWeekCount, 0);
+  assert.equal(empty.rateDelta, null);
+  assert.equal(empty.streakDays, 0);
+  assert.equal(empty.byDay.length, 7);
+  assert.equal(empty.weekStart, '2026-12-07');
+  assert.equal(empty.weekEnd, '2026-12-13');
+
+  const review = weeklyReview([
+    rec('a', 'decline', true, new Date(2026, 11, 7, 0, 30).toISOString()), // 周一 00:30 → 本周
+    rec('b', 'decline', false, new Date(2026, 11, 6, 23, 30).toISOString()), // 周日深夜 → 上周
+    rec('c', 'decline', true, new Date(2026, 11, 13, 9, 0).toISOString()),
+    rec('d', 'connect', false, new Date(2026, 11, 12, 9, 0).toISOString()),
+    rec('e', 'connect', true, new Date(2026, 11, 11, 9, 0).toISOString()),
+    rec('f', 'connect', false, new Date(2026, 11, 2, 9, 0).toISOString()), // 上周
+  ], now);
+  assert.equal(review.thisWeekCount, 4);
+  assert.equal(review.thisWeekIndependent, 3);
+  assert.equal(review.streakDays, 3); // 12-11、12-12、12-13 连续
+  assert.ok(review.rateDelta !== null && review.rateDelta > 0);
+  assert.equal(review.fastestImproving?.skill, 'decline');
+  const md = weeklyReviewMarkdown(review, now);
+  assert.match(md, /知己周复盘/);
+  assert.match(md, /连续练习：3 天/);
+  assert.doesNotMatch(md, /作答正文.*[a-f]/);
+
+  const broken = weeklyReview([
+    rec('x', 'decline', true, new Date(2026, 11, 10, 9, 0).toISOString()),
+    rec('y', 'decline', true, new Date(2026, 11, 13, 9, 0).toISOString()), // 断了 12-11、12-12
+  ], now);
+  assert.equal(broken.streakDays, 1);
+  assert.equal(broken.rateDelta, null); // 上周无记录
+  assert.equal(broken.fastestImproving, null);
 });
 
 test('关系画像：校验、增删改、清洗与离线教练标注', () => {

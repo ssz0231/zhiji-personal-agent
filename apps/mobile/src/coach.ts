@@ -362,6 +362,138 @@ export function practiceProgress(practices: PracticeRecord[], now: Date): Practi
   };
 }
 
+export interface WeeklySkill {
+  skill: Goal;
+  label: string;
+  thisWeek: number;
+  thisWeekIndependent: number;
+  thisWeekRate: number | null;
+  lastWeekRate: number | null;
+  rateDelta: number | null;
+}
+
+export interface WeeklyReview {
+  weekStart: string;
+  weekEnd: string;
+  thisWeekCount: number;
+  thisWeekIndependent: number;
+  thisWeekRate: number | null;
+  lastWeekRate: number | null;
+  rateDelta: number | null;
+  fastestImproving: WeeklySkill | null;
+  weakest: WeeklySkill | null;
+  weakestBasis: 'this-week' | 'all-time';
+  streakDays: number;
+  byDay: { date: string; count: number; independent: number }[];
+  skills: WeeklySkill[];
+}
+
+function localDayKey(value: Date): string {
+  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
+}
+
+function mondayOf(value: Date): Date {
+  const day = new Date(value.getFullYear(), value.getMonth(), value.getDate());
+  const offset = (day.getDay() + 6) % 7; // 周一为一周起点
+  day.setDate(day.getDate() - offset);
+  return day;
+}
+
+function recordsInRange(practices: PracticeRecord[], start: Date, end: Date): PracticeRecord[] {
+  return practices.filter(item => {
+    const at = new Date(item.createdAt);
+    return !Number.isNaN(at.getTime()) && at >= start && at < end;
+  });
+}
+
+function rateOf(records: PracticeRecord[]): number | null {
+  return records.length ? records.filter(item => item.independent).length / records.length : null;
+}
+
+export function weeklyReview(practices: PracticeRecord[], now: Date): WeeklyReview {
+  const thisStart = mondayOf(now);
+  const thisEnd = new Date(thisStart.getFullYear(), thisStart.getMonth(), thisStart.getDate() + 7);
+  const lastStart = new Date(thisStart.getFullYear(), thisStart.getMonth(), thisStart.getDate() - 7);
+  const thisWeek = recordsInRange(practices, thisStart, thisEnd);
+  const lastWeek = recordsInRange(practices, lastStart, thisStart);
+  const skills: WeeklySkill[] = GOALS.map(goal => {
+    const mine = thisWeek.filter(item => item.skill === goal.id);
+    const prev = lastWeek.filter(item => item.skill === goal.id);
+    const thisRate = rateOf(mine);
+    const lastRate = rateOf(prev);
+    return {
+      skill: goal.id, label: goal.label,
+      thisWeek: mine.length, thisWeekIndependent: mine.filter(item => item.independent).length,
+      thisWeekRate: thisRate, lastWeekRate: lastRate,
+      rateDelta: thisRate !== null && lastRate !== null ? thisRate - lastRate : null,
+    };
+  });
+  const thisRate = rateOf(thisWeek);
+  const lastRate = rateOf(lastWeek);
+  const improving = skills.filter(item => item.rateDelta !== null && item.rateDelta > 0);
+  const fastestImproving = improving.length ? [...improving].sort((a, b) => (b.rateDelta ?? 0) - (a.rateDelta ?? 0))[0] : null;
+  const thisWeekSkills = skills.filter(item => item.thisWeek > 0);
+  let weakest: WeeklySkill | null = null;
+  let weakestBasis: WeeklyReview['weakestBasis'] = 'this-week';
+  if (thisWeekSkills.length) {
+    weakest = [...thisWeekSkills].sort((a, b) => (a.thisWeekRate ?? 0) - (b.thisWeekRate ?? 0) || a.thisWeekIndependent - b.thisWeekIndependent)[0];
+  } else if (practices.length) {
+    weakestBasis = 'all-time';
+    const all = practiceProgress(practices, now).weakest;
+    weakest = skills.find(item => item.skill === all.skill) ?? null;
+  }
+  const practicedDays = new Set(practices.map(item => { const at = new Date(item.createdAt); return Number.isNaN(at.getTime()) ? '' : localDayKey(at); }));
+  let streakDays = 0;
+  const cursor = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (!practicedDays.has(localDayKey(cursor))) cursor.setDate(cursor.getDate() - 1); // 今天未练则从昨天起算
+  while (practicedDays.has(localDayKey(cursor))) { streakDays++; cursor.setDate(cursor.getDate() - 1); }
+  const byDay = Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(thisStart.getFullYear(), thisStart.getMonth(), thisStart.getDate() + index);
+    const key = localDayKey(day);
+    const records = thisWeek.filter(item => localDayKey(new Date(item.createdAt)) === key);
+    return { date: key, count: records.length, independent: records.filter(item => item.independent).length };
+  });
+  return {
+    weekStart: localDayKey(thisStart),
+    weekEnd: localDayKey(new Date(thisEnd.getFullYear(), thisEnd.getMonth(), thisEnd.getDate() - 1)),
+    thisWeekCount: thisWeek.length,
+    thisWeekIndependent: thisWeek.filter(item => item.independent).length,
+    thisWeekRate: thisRate, lastWeekRate: lastRate,
+    rateDelta: thisRate !== null && lastRate !== null ? thisRate - lastRate : null,
+    fastestImproving, weakest, weakestBasis, streakDays, byDay, skills,
+  };
+}
+
+function pct(rate: number | null): string {
+  return rate === null ? '样本不足' : `${Math.round(rate * 100)}%`;
+}
+
+export function weeklyReviewMarkdown(review: WeeklyReview, now: Date): string {
+  const delta = review.rateDelta === null ? '样本不足（上周或本周无记录）' : `${review.rateDelta >= 0 ? '+' : ''}${Math.round(review.rateDelta * 100)} 个百分点`;
+  const lines = [
+    `# 知己周复盘（${review.weekStart} 至 ${review.weekEnd}）`,
+    '',
+    `- 本周练习：${review.thisWeekCount} 次（独立 ${review.thisWeekIndependent} 次）`,
+    `- 独立率：${pct(review.thisWeekRate)}（上周 ${pct(review.lastWeekRate)}，变化 ${delta}）`,
+    `- 连续练习：${review.streakDays} 天`,
+    `- 进步最快：${review.fastestImproving ? `${review.fastestImproving.label}（独立率 ${pct(review.fastestImproving.lastWeekRate)} → ${pct(review.fastestImproving.thisWeekRate)}）` : '暂无（需要两周都有记录）'}`,
+    `- 仍薄弱：${review.weakest ? `${review.weakest.label}${review.weakestBasis === 'all-time' ? '（按全时段记录）' : ''}` : '暂无记录'}`,
+    '',
+    '## 按技能',
+    '',
+    '| 技能 | 本周次数 | 独立 | 独立率 | 上周独立率 |',
+    '| --- | --- | --- | --- | --- |',
+    ...review.skills.map(item => `| ${item.label} | ${item.thisWeek} | ${item.thisWeekIndependent} | ${pct(item.thisWeekRate)} | ${pct(item.lastWeekRate)} |`),
+    '',
+    `## 下一周建议`,
+    '',
+    review.weakest ? `继续练“${review.weakest.label}”，先完成一次独立尝试；这是尝试记录的建议，不是能力评分。` : '先完成一次练习，复盘就有数据了。',
+    '',
+    `导出于 ${localDayKey(now)} · 知己 · 个人 AI 沟通教练（统计只描述尝试记录，不含作答正文）`,
+  ];
+  return lines.join('\n');
+}
+
 export function exportData(data: LocalData, now: string): string {
   return JSON.stringify({
     format: 'zhiji-local-export',

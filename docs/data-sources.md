@@ -143,6 +143,23 @@
 
 在本机自行部署时等价流程：`pip install cn-scraper-mcp` → 打豆瓣补丁（`patch -p1 < docs/patches/cn-scraper-douban-search-fix.patch`，在 site-packages 目录执行或手动改 engines/douban.py 的 search 解析）→ MCP 客户端调用 `guided_login(platform="zhihu")` 等逐个登录 → 知己数据源页确认风险启用 cn-scraper 适配器。
 
+## 洞察质量（v0.5）
+
+- **跨频道去重**：每条素材按亲和度（kind、技能标签、来源类别、场景匹配）只进一个频道，目标频道满 10 条时试次高亲和频道，频道不足由次优条目补位。2026-12-13 用真实缓存（349 条）实测：修复前跨频道重复投放 12 处，修复后 0 处，六频道仍各 10 条。
+- **场景素材相关性评分**：场景标签命中标题 +3、摘要 +1、标签在条目 tags 中再 +1（英文词边界匹配）；分数 <3 或“单标签命中且无沟通语境佐证”时不入选，入选条目标注 `matchScore` 并降序。实测：物理题“如何通过地面影子走指定圆，反推飞机的空间轨迹？”修复前误入“给自己一点空间”场景，修复后被过滤；场景素材宁缺毋滥，无达标条目时该场景不出现。
+
+## CI（GitHub Actions）与 workflow 网页补传
+
+仓库含 `.github/workflows/tests.yml`：push/PR 到 main 时跑后端 pytest 与移动端 npm test + typecheck。2026-12-13 已在本地逐条执行 workflow 中的命令验证全绿（后端 68 项、移动端 26 项 + typecheck），YAML 语法校验通过。
+
+注意：Muse 的 GitHub App 没有 Workflows 权限，无法通过连接器推送 workflow 文件。推送普通代码后，请按以下步骤在 GitHub 网页端补传（约 1 分钟）：
+
+1. 打开仓库页 https://github.com/xiyangsuna/zhiji-personal-agent ，点 **Add file → Create new file**。
+2. 文件名输入 `.github/workflows/tests.yml`（输入斜杠会自动建目录）。
+3. 把本地仓库 `.github/workflows/tests.yml` 的内容整段粘贴进去。
+4. 点 **Commit changes** 提交到 main 分支。
+5. 打开仓库 **Actions** 页，应看到 `tests` 工作流运行；两个 job（backend / mobile）全绿即补传成功。此后每次 push/PR 都会自动跑测试。
+
 ## 已知限制（实测）
 
 - Reddit：数据中心 IP 被平台拦截（JSON 与 RSS 均 403/404），家庭宽带环境通常可通；状态会如实显示失败。

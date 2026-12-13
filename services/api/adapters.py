@@ -288,7 +288,7 @@ class AdapterStore:
                     if message.get('id') == expected_id:
                         return message
 
-            await send({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2024-11-05', 'capabilities': {}, 'clientInfo': {'name': 'zhiji', 'version': '0.4.0'}}})
+            await send({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2024-11-05', 'capabilities': {}, 'clientInfo': {'name': 'zhiji', 'version': '0.5.0'}}})
             init = await read_response(1)
             if 'error' in init:
                 raise RuntimeError(f"MCP 初始化失败：{init['error']}")

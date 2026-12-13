@@ -1,6 +1,7 @@
 import asyncio
 import hmac
 import logging
+import os
 from collections import deque
 from contextlib import asynccontextmanager
 from time import monotonic
@@ -19,17 +20,39 @@ from models import AdapterEnableRequest, AdapterFetchRequest, CoachingRequest, F
 from scenes import scene_catalog
 from sources import SourceStore, refresh_quietly
 
-VERSION = '0.4.0'
+VERSION = '0.5.0'
 logger = logging.getLogger('zhiji.api')
 
 
+def sanitize_no_proxy_env() -> None:
+    """httpx 无法解析 NO_PROXY 里的 IPv6 字面量条目（裸写 ::1 或带括号 [::1] 都会让客户端创建崩溃）。
+    移除 IPv6 字面量条目，其余条目（主机名、IPv4、host:port）原样保留；只改本进程环境。
+    代价：对 IPv6 字面量地址的请求不再绕过代理，本应用只访问域名与 127.0.0.1/localhost，无实际影响。"""
+    for key in ('NO_PROXY', 'no_proxy'):
+        raw = os.environ.get(key)
+        if not raw:
+            continue
+        fixed = []
+        for entry in raw.split(','):
+            item = entry.strip()
+            if not item:
+                continue
+            bare = item[1:-1] if item.startswith('[') and item.endswith(']') else item
+            if bare.count(':') >= 2:
+                continue
+            fixed.append(item)
+        os.environ[key] = ','.join(fixed)
+
+
 def create_app(settings: Settings | None = None, transport=None) -> FastAPI:
+    sanitize_no_proxy_env()
     config = settings or Settings()
     slots = asyncio.Semaphore(2)
     calls: deque[float] = deque()
 
     @asynccontextmanager
     async def lifespan(application):
+        sanitize_no_proxy_env()
         async with httpx.AsyncClient(timeout=httpx.Timeout(40, connect=10), follow_redirects=False, transport=transport) as client:
             application.state.engine = Engine(config, client)
             application.state.sources = SourceStore(config, client, resolve_check=transport is None)
@@ -199,6 +222,11 @@ def create_app(settings: Settings | None = None, transport=None) -> FastAPI:
     @application.get('/api/insights', dependencies=[Depends(authorize)])
     async def insights():
         return application.state.sources.insights(application.state.adapters)
+
+    @application.get('/api/daily-brief', dependencies=[Depends(authorize)])
+    async def daily_brief(weakSkill: str = '', recentScenes: str = ''):
+        recent = [scene_id.strip() for scene_id in recentScenes.split(',') if scene_id.strip()][:12]
+        return application.state.sources.daily_brief(application.state.adapters, weak_skill=weakSkill.strip()[:24], recent_scenes=recent)
 
     @application.post('/api/coaching', dependencies=[Depends(authorize)])
     async def coaching(payload: CoachingRequest, request: Request):

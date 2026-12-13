@@ -35,7 +35,7 @@ test('无来源或过长的模型结构不会当真实 AI 返回', () => {
   assert.equal(isPersonalStyle({ summary: '短句', cues: ['直接'], sourceIds: [] }), false);
 });
 
-import { isInsights, isPlatformCatalog, isPracticeFeedbackResult, payloadProfile as scopedPayload, payloadRelationship, statusLabel } from './ai-core.ts';
+import { isDailyBrief, isInsights, isPlatformCatalog, isPracticeFeedbackResult, payloadProfile as scopedPayload, payloadRelationship, statusLabel } from './ai-core.ts';
 
 test('细粒度同意：风格关闭不发送样本，背景关闭不发送背景', () => {
   const profile = { ...emptyData().profile, background: '合成背景', disclosure: 'mention' as const, samples: [{ id: 's1', text: '本人原话', source: 'manual' as const, createdAt: '2026-12-12' }], style: { summary: '短句', cues: ['直接'], sourceIds: ['s1'] } };
@@ -69,4 +69,10 @@ test('平台矩阵与洞察结构校验', () => {
   assert.equal(isInsights({ totalItems: 3, channels: {}, jobSignals: [] }), true);
   assert.equal(isInsights({ totalItems: 'x' }), false);
   assert.equal(statusLabel('degraded'), '降级（保留旧缓存）');
+});
+
+test('每日简报结构校验', () => {
+  assert.equal(isDailyBrief({ date: '2026-12-13', jobSignals: [], recommendedScene: { id: 'work-report', label: '工作汇报', goal: 'clarify', reason: '按岗位信号推荐' } }), true);
+  assert.equal(isDailyBrief({ date: '2026-12-13', jobSignals: [] }), false);
+  assert.equal(isDailyBrief(null), false);
 });
